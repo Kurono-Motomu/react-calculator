@@ -4,8 +4,8 @@ import { copyTextToClipboard, formatThaiDateTime } from "../utils/storageAndFile
 
 function getCopyableValues(item) {
   const withCommas =
-    item.kind === "currency"
-      ? item.result.replace(/\s+[A-Z]{2,}$/, "").trim()
+    item.kind === "currency" || item.kind === "unit"
+      ? item.result.replace(/\s+\S+$/, "").trim()
       : String(item.result || "").trim();
 
   const withoutCommas = item.rawResult
@@ -13,6 +13,13 @@ function getCopyableValues(item) {
     : withCommas.replace(/,/g, "");
 
   return { withCommas, withoutCommas };
+}
+
+function getKindMeta(kind) {
+  if (kind === "currency") return { label: "ค่าเงิน", className: "is-currency" };
+  if (kind === "advance") return { label: "Advance", className: "is-advance" };
+  if (kind === "unit") return { label: "หน่วย SI", className: "is-unit" };
+  return { label: "คำนวณ", className: "" };
 }
 
 export default function HistoryPanel({
@@ -39,7 +46,11 @@ export default function HistoryPanel({
     const q = searchQuery.trim().toLowerCase();
     const qPlain = q.replace(/,/g, "");
     return history.filter((item) => {
-      if (kindFilter !== "all" && item.kind !== kindFilter) return false;
+      if (kindFilter === "advance_si") {
+        if (item.kind !== "advance" && item.kind !== "unit") return false;
+      } else if (kindFilter !== "all" && item.kind !== kindFilter) {
+        return false;
+      }
       if (!q) return true;
       return (
         item.expression.toLowerCase().includes(q) ||
@@ -124,7 +135,14 @@ export default function HistoryPanel({
             className={`filter-pill ${kindFilter === "basic" ? "is-active" : ""}`}
             onClick={() => setKindFilter("basic")}
           >
-            คำนวณ
+            พื้นฐาน
+          </button>
+          <button
+            type="button"
+            className={`filter-pill ${kindFilter === "advance_si" ? "is-active" : ""}`}
+            onClick={() => setKindFilter("advance_si")}
+          >
+            Advance / SI
           </button>
           <button
             type="button"
@@ -152,9 +170,10 @@ export default function HistoryPanel({
         ) : (
           filteredHistory.map((item) => {
             const displayExpr =
-              item.kind === "basic"
+              item.kind === "basic" || item.kind === "advance"
                 ? formatExpressionDisplay(item.expression)
                 : item.expression;
+            const kindMeta = getKindMeta(item.kind);
             const { withCommas, withoutCommas } = getCopyableValues(item);
             const hasCommaVariant = withCommas !== withoutCommas;
             const commaKey = `${item.id}:comma`;
@@ -163,8 +182,8 @@ export default function HistoryPanel({
             return (
               <article key={item.id} className="history-item">
                 <div className="history-item-top">
-                  <span className={`kind-badge ${item.kind === "currency" ? "is-currency" : ""}`}>
-                    {item.kind === "currency" ? "ค่าเงิน" : "คำนวณ"}
+                  <span className={`kind-badge ${kindMeta.className}`}>
+                    {kindMeta.label}
                   </span>
                   <span className="history-time">{formatThaiDateTime(item.timestamp)}</span>
                 </div>

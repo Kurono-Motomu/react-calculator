@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import "./App.css";
+import AdvancePanel from "./components/AdvancePanel";
 import CalculatorPanel from "./components/CalculatorPanel";
 import CurrencyPanel from "./components/CurrencyPanel";
 import HistoryPanel from "./components/HistoryPanel";
@@ -32,17 +33,19 @@ import {
   supportsFileSystemAccess,
 } from "./utils/storageAndFiles";
 
-const isOperator = (char) => ["+", "-", "×", "÷"].includes(char);
+const isOperator = (char) => ["+", "-", "×", "÷", "^"].includes(char);
+const isUnaryMinusAllowedAfter = (char) => ["^", "(", "×", "÷"].includes(char);
 
 export default function App() {
   // Left panel mode & mobile tab
-  const [calcMode, setCalcMode] = useState("basic"); // "basic" | "currency"
+  const [calcMode, setCalcMode] = useState("basic"); // "basic" | "advance" | "currency"
   const [mobileTab, setMobileTab] = useState("calc"); // "calc" | "history" | "notes"
 
-  // Basic calculator state
+  // Basic & Advance calculator state
   const [expression, setExpression] = useState("");
   const [result, setResult] = useState("");
   const [isEvaluated, setIsEvaluated] = useState(false);
+  const [angleMode, setAngleMode] = useState("DEG"); // "DEG" | "RAD"
 
   // Currency converter state
   const initialPrefs = useRef(loadCurrencyPrefs());
@@ -178,7 +181,7 @@ export default function App() {
     }
   };
 
-  // Basic Calculator handlers
+  // Basic & Advance Calculator handlers
   const handleInput = useCallback(
     (val) => {
       if (isEvaluated) {
@@ -199,15 +202,26 @@ export default function App() {
 
         if (isOperator(val)) {
           if (prev === "" && val !== "-") return prev;
+          if (lastChar === "(" && val !== "-") return prev;
+
+          if (val === "-" && isUnaryMinusAllowedAfter(lastChar)) {
+            return prev + "-";
+          }
+
           if (isOperator(lastChar)) {
             if (prev.length === 1 && prev === "-") return prev;
+            const secondLast = prev.slice(-2, -1);
+            if (lastChar === "-" && isUnaryMinusAllowedAfter(secondLast)) {
+              if (secondLast === "(") return prev;
+              return prev.slice(0, -2) + val;
+            }
             return prev.slice(0, -1) + val;
           }
           return prev + val;
         }
 
         if (val === ".") {
-          const parts = prev.split(/[+\-×÷]/);
+          const parts = prev.split(/[+\-×÷^()]/);
           const currentNumber = parts[parts.length - 1];
           if (currentNumber.includes(".")) return prev;
           if (currentNumber === "") return prev + "0.";
@@ -215,6 +229,117 @@ export default function App() {
 
         return prev + val;
       });
+    },
+    [isEvaluated, result],
+  );
+
+  const handleScientificToken = useCallback(
+    (type, value) => {
+      const hasValidRes = result !== "" && result !== "Error";
+      const wrapNeg = (val) => (Number(val) < 0 ? `(${val})` : String(val));
+
+      if (type === "raw") {
+        if (isEvaluated) {
+          setExpression(value);
+          setResult("");
+          setIsEvaluated(false);
+          return;
+        }
+        setExpression((prev) => prev + value);
+        return;
+      }
+
+      if (type === "const") {
+        if (isEvaluated) {
+          setExpression(value);
+          setResult("");
+          setIsEvaluated(false);
+          return;
+        }
+        setExpression((prev) => prev + value);
+        return;
+      }
+
+      if (type === "func") {
+        if (isEvaluated && hasValidRes) {
+          setExpression(`${value}${result})`);
+          setResult("");
+          setIsEvaluated(false);
+          return;
+        }
+        if (isEvaluated) {
+          setExpression(value);
+          setResult("");
+          setIsEvaluated(false);
+          return;
+        }
+        setExpression((prev) => prev + value);
+        return;
+      }
+
+      if (type === "tenPow") {
+        if (isEvaluated) {
+          setExpression("10^");
+          setResult("");
+          setIsEvaluated(false);
+          return;
+        }
+        setExpression((prev) => {
+          const lastChar = prev.slice(-1);
+          if (prev === "" || isOperator(lastChar) || lastChar === "(") {
+            return `${prev}10^`;
+          }
+          return `${prev}×10^`;
+        });
+        return;
+      }
+
+      if (type === "timesTenPow") {
+        if (isEvaluated && hasValidRes) {
+          setExpression(`${wrapNeg(result)}×10^`);
+          setResult("");
+          setIsEvaluated(false);
+          return;
+        }
+        setExpression((prev) => {
+          const lastChar = prev.slice(-1);
+          if (prev === "" || lastChar === "(") return `${prev}1×10^`;
+          if (isOperator(lastChar)) return `${prev.slice(0, -1)}×10^`;
+          return `${prev}×10^`;
+        });
+        return;
+      }
+
+      if (type === "square") {
+        if (isEvaluated && hasValidRes) {
+          setExpression(`${wrapNeg(result)}^2`);
+          setResult("");
+          setIsEvaluated(false);
+          return;
+        }
+        setExpression((prev) => {
+          const lastChar = prev.slice(-1);
+          if (!prev || isOperator(lastChar) || lastChar === "(") return prev;
+          return `${prev}^2`;
+        });
+        return;
+      }
+
+      if (type === "reciprocal") {
+        if (isEvaluated && hasValidRes) {
+          setExpression(`1÷${wrapNeg(result)}`);
+          setResult("");
+          setIsEvaluated(false);
+          return;
+        }
+        setExpression((prev) => {
+          const lastChar = prev.slice(-1);
+          if (prev === "" || isOperator(lastChar) || lastChar === "(") {
+            return `${prev}1÷(`;
+          }
+          return prev;
+        });
+      }
     },
     [isEvaluated, result],
   );
@@ -254,19 +379,25 @@ export default function App() {
       handleClear();
       return;
     }
-    setExpression((prev) => prev.slice(0, -1));
+    setExpression((prev) => {
+      const fnMatch = prev.match(/(sqrt\(|√\(|sin\(|cos\(|tan\(|log\(|ln\()$/);
+      if (fnMatch) {
+        return prev.slice(0, -fnMatch[0].length);
+      }
+      return prev.slice(0, -1);
+    });
   }, [handleClear, isEvaluated]);
 
   const handleEqual = useCallback(() => {
     if (!expression || isEvaluated) return;
-    const res = evaluateExpression(expression);
+    const res = evaluateExpression(expression, { angleMode });
     setResult(res);
     setIsEvaluated(true);
 
     if (res && res !== "Error") {
       const newEntry = {
         id: createId("hist"),
-        kind: "basic",
+        kind: calcMode === "advance" ? "advance" : "basic",
         expression,
         result: formatDisplayNumber(res, 10),
         rawResult: res,
@@ -275,7 +406,7 @@ export default function App() {
       };
       setHistory((prev) => [newEntry, ...prev]);
     }
-  }, [expression, isEvaluated]);
+  }, [angleMode, calcMode, expression, isEvaluated]);
 
   const handlePasteDigits = useCallback(
     (rawText) => {
@@ -283,9 +414,13 @@ export default function App() {
         .replace(/[,\s]/g, "")
         .replace(/\*/g, "×")
         .replace(/\//g, "÷");
-      if (!cleaned || !/^[0-9+\-×÷.]+$/.test(cleaned)) return;
+      const allowedPattern =
+        calcMode === "advance"
+          ? /^[0-9+\-×÷.^()πea-zA-Z]+$/
+          : /^[0-9+\-×÷.]+$/;
+      if (!cleaned || !allowedPattern.test(cleaned)) return;
 
-      const evalCheck = evaluateExpression(cleaned);
+      const evalCheck = evaluateExpression(cleaned, { angleMode });
       const startsWithOp = isOperator(cleaned[0]);
 
       if (isEvaluated) {
@@ -311,7 +446,7 @@ export default function App() {
         });
       }
     },
-    [isEvaluated, result],
+    [angleMode, calcMode, isEvaluated, result],
   );
 
   // History handlers
@@ -327,6 +462,20 @@ export default function App() {
     };
     setHistory((prev) => [entry, ...prev]);
     showToast("บันทึกการแปลงค่าเงินลงประวัติแล้ว", "success");
+  };
+
+  const handleSaveUnitToHistory = ({ expression: expr, result: resLabel, rawResult }) => {
+    const entry = {
+      id: createId("hist"),
+      kind: "unit",
+      expression: expr,
+      result: resLabel,
+      rawResult,
+      note: "",
+      timestamp: new Date().toISOString(),
+    };
+    setHistory((prev) => [entry, ...prev]);
+    showToast("บันทึกการแปลงหน่วย SI ลงประวัติแล้ว", "success");
   };
 
   const handleUpdateHistoryNote = (id, note) => {
@@ -346,6 +495,11 @@ export default function App() {
     if (item.kind === "currency") {
       setCurrencyAmount(String(item.rawResult || "0"));
       setCalcMode("currency");
+    } else if (item.kind === "advance" || item.kind === "unit") {
+      setExpression(String(item.rawResult || ""));
+      setResult("");
+      setIsEvaluated(false);
+      setCalcMode("advance");
     } else {
       setExpression(String(item.rawResult || ""));
       setResult("");
@@ -416,7 +570,9 @@ export default function App() {
   const handleSendHistoryItemToNote = (item) => {
     const noteSuffix = item.note ? ` — ${item.note}` : "";
     const exprLabel =
-      item.kind === "basic" ? formatExpressionDisplay(item.expression) : item.expression;
+      item.kind === "basic" || item.kind === "advance"
+        ? formatExpressionDisplay(item.expression)
+        : item.expression;
     handleInsertTextToNote(`${exprLabel} = ${item.result}${noteSuffix}`);
   };
 
@@ -733,7 +889,16 @@ export default function App() {
               className={`mode-btn ${calcMode === "basic" ? "is-active" : ""}`}
               onClick={() => setCalcMode("basic")}
             >
-              คำนวณพื้นฐาน
+              พื้นฐาน
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={calcMode === "advance"}
+              className={`mode-btn ${calcMode === "advance" ? "is-active" : ""}`}
+              onClick={() => setCalcMode("advance")}
+            >
+              Advance
             </button>
             <button
               type="button"
@@ -742,7 +907,7 @@ export default function App() {
               className={`mode-btn ${calcMode === "currency" ? "is-active" : ""}`}
               onClick={() => setCalcMode("currency")}
             >
-              ค่าเงินรายวัน
+              ค่าเงิน
             </button>
           </div>
 
@@ -767,6 +932,25 @@ export default function App() {
                   `${formatExpressionDisplay(expr)} = ${formatDisplayNumber(res, 10)}`,
                 )
               }
+            />
+          ) : calcMode === "advance" ? (
+            <AdvancePanel
+              expression={expression}
+              result={result}
+              isEvaluated={isEvaluated}
+              angleMode={angleMode}
+              isActive={calcMode === "advance"}
+              onToggleAngleMode={() =>
+                setAngleMode((prev) => (prev === "DEG" ? "RAD" : "DEG"))
+              }
+              onInput={handleInput}
+              onScientificToken={handleScientificToken}
+              onPasteDigits={handlePasteDigits}
+              onClear={handleClear}
+              onDelete={handleDelete}
+              onEqual={handleEqual}
+              onInsertTextToNote={handleInsertTextToNote}
+              onSaveUnitHistory={handleSaveUnitToHistory}
             />
           ) : (
             <CurrencyPanel

@@ -111,9 +111,10 @@ function normalizeHistoryItem(item) {
   if (typeof item.expression !== "string" || typeof item.result !== "string") {
     return null;
   }
+  const allowedKinds = new Set(["basic", "advance", "unit", "currency"]);
   return {
     id: typeof item.id === "string" && item.id ? item.id : createId("hist"),
-    kind: item.kind === "currency" ? "currency" : "basic",
+    kind: allowedKinds.has(item.kind) ? item.kind : "basic",
     expression: item.expression,
     result: item.result,
     rawResult:
@@ -215,7 +216,14 @@ export function buildHistoryCsv(history, notes = []) {
 
   for (const item of history) {
     const dateLabel = formatThaiDateTime(item.timestamp);
-    const kindLabel = item.kind === "currency" ? "อัตราแลกเปลี่ยน" : "คำนวณ";
+    const kindLabel =
+      item.kind === "currency"
+        ? "อัตราแลกเปลี่ยน"
+        : item.kind === "advance"
+          ? "Advance"
+          : item.kind === "unit"
+            ? "หน่วย SI"
+            : "คำนวณ";
     lines.push(
       [dateLabel, kindLabel, item.expression, item.result, item.note]
         .map(escapeCsvCell)
